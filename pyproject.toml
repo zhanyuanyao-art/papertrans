@@ -1,0 +1,30 @@
+[project]
+name = "papertrans"
+version = "0.1.0"
+description = "Translate academic PDFs and scanned books into bilingual documents: exact formulas, checked tables, footnotes, OCR, resumable long documents, CLI and HTTP API"
+readme = "README.md"
+authors = [{ name = "leoyao0701" }]
+license = "MIT"
+requires-python = ">=3.11"
+keywords = ["pdf", "translation", "academic", "ocr", "llm"]
+dependencies = [
+    "docling>=2.154.0",
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "ocrmac>=1.0.1 ; sys_platform == 'darwin'",
+    "python-multipart>=0.0.34",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+papertrans = "papertrans:main"
+
+[project.optional-dependencies]
+vlm = [
+    "docling[vlm]>=2.154.0",
+    "mlx-vlm>=0.8.1 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
