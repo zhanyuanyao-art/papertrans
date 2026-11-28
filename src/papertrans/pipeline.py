@@ -33,6 +33,8 @@ class Options:
     pdf: bool = False
     workers: int = 8
     proofread: bool = False  # second pass: an editor checks each translation against its source
+    title: str | None = None  # the work's title, when the first heading of the PDF is not it
+    author: str | None = None
     polish: bool = False  # third pass: rewrite into the target language's own sentence structure
     chunk_pages: int = 10
 
@@ -84,6 +86,9 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
         blocks = parse.mark_marginalia(blocks, doc.get("page_sizes", {}))
         parse.crop_notes(blocks, doc, job_dir)
     blocks = parse.merge_fragments(blocks, doc.get("page_sizes", {}))
+    if not doc["scanned"]:
+        blocks = book.find_chapters(blocks, pdf_path)
+        book.fix_drop_caps(blocks)
     parse.mark_skips(blocks, opt.translate_references)
     t_parse = time.time() - t0
 
@@ -119,6 +124,8 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
         for b in blocks:
             for i, lab in enumerate(b.labels):
                 segments.append({"id": f"{b.id}#l{i}", "type": "figure_label", "text": lab["text"], "context": ""})
+    if opt.title:
+        segments.append({"id": "__title__", "type": "heading", "text": opt.title, "context": ""})
     cache = translate.Cache(job_dir / "cache.sqlite")
     t1 = time.time()
     note_segs = [s for s in segments if s["type"] == "note"]
@@ -165,6 +172,11 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
             lab["translation"] = results.get(f"{b.id}#l{i}", "")
 
     doc["blocks"] = [b.to_dict() for b in blocks]
+    meta = doc.setdefault("meta", {})
+    if opt.title:
+        meta["title"], meta["title_tr"] = opt.title, results.get("__title__", "") or opt.title
+    if opt.author:
+        meta["author"] = opt.author
     doc["glossary"] = glossary
     doc["stats"] = {
         "blocks": len(blocks), "segments": len(segments), "translated": len(results), "failed": len(failed),
@@ -201,6 +213,10 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
     outputs["html"] = str(dual_html if opt.dual else mono_html)
     outputs["dual_html"], outputs["mono_html"] = str(dual_html), str(mono_html)
     outputs["md"] = str(render.render_markdown(doc, job_dir / f"{stem}.{opt.tgt}.md"))
+    try:
+        outputs["epub"] = str(render.render_epub(doc, job_dir, job_dir / f"{stem}.{opt.tgt}.epub"))
+    except Exception as e:  # an e-book is a convenience: never fail the job over it
+        doc["stats"]["epub_error"] = f"{type(e).__name__}: {e}"
     if opt.pdf:
         for key, src in (("pdf", mono_html), ("dual_pdf", dual_html)):
             pdf = render.html_to_pdf(src, src.with_suffix(".pdf"))

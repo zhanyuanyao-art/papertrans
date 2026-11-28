@@ -372,6 +372,9 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
     strip = lambda t: _TOKEN.sub("", t).strip()
     title = strip(head.get("translation") or head["text"]) if head else doc["source"]
     orig_title = strip(head["text"]) if head and head.get("translation") else ""
+    given = (doc.get("meta") or {}).get("title")
+    if given:  # the caller named the work: the first heading is then ordinary content
+        title, orig_title, head = (doc["meta"].get("title_tr") or given), given, None
     stats = doc.get("stats", {})
     meta = [f'源文件：{_esc(doc["source"])}', f'原文第 {doc["pages"][0]}–{doc["pages"][1]} 页']
     if scanned:
@@ -396,6 +399,8 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
 
     toc_items = [b for b in blocks if b["kind"] == "heading" and not b.get("hidden") and not b.get("margin")
                  and b is not head and (b.get("level") or 1) <= 2 and (b.get("translation") or b.get("text"))]
+    contents_page = next((b["page"] for b in blocks if b["kind"] == "heading" and _CONTENTS.match(b.get("text") or "")), 0)
+    toc_items = [b for b in toc_items if b["page"] >= contents_page]  # blurbs and half-titles before it are not chapters
     head_text = (head.get("text") or "").strip().lower() if head else ""
     keep, seen_last, back = [], "", False
     for b in toc_items:  # no repeats of the book title, no doubled running heads, no sub-entries in the back matter
@@ -560,6 +565,204 @@ def fill_toc_pages(html_path: Path, pdf_path: Path) -> bool:
     html_path.write_text(text.replace(marker, lambda: "") if False else
                          re.sub(re.escape(marker), lambda m: f'<span class="pg">{next(it)}</span>', text), "utf-8")
     return True
+
+
+CSS_EPUB = """
+body{line-height:1.8;margin:0 4%;text-align:justify}
+h1,h2,h3,h4{line-height:1.4;text-align:left;font-weight:700}
+h2.l1{text-align:center;font-size:1.5em;margin:2.2em 0 1.2em}
+h2.l1 .n{display:block;font-size:1.5em;font-weight:400;color:#777;margin-bottom:.4em}
+.chrange{text-align:center;font-size:.75em;color:#777;margin:-.6em 0 2em}
+.p{text-indent:2em;margin:0}
+.li{margin:0 0 .4em;padding-left:1.2em;text-indent:-1.2em}
+.note{font-size:.85em;line-height:1.6;text-indent:0;padding-left:0;margin:0 0 .5em}
+.note a.nn{font-weight:700;margin-right:.5em;text-decoration:none}
+sup.nr{font-size:.7em;line-height:0}sup.nr a{text-decoration:none}
+.pgno{text-align:right;font-size:.7em;color:#999;margin:.3em 0;text-indent:0}
+.full{text-align:center;margin:1em 0}.full img,.frontpage img{max-width:100%;height:auto}
+.frontpage{text-align:center;margin:0}
+.titlepage{text-align:center;margin-top:20%}.titlepage h1{text-align:center;font-size:1.9em}
+.titlepage .orig{font-style:italic;color:#777}.titlepage .au{margin-top:2.5em}
+.caption{text-align:center;font-size:.85em;color:#666}
+table.t{border-collapse:collapse;margin:0 auto;font-size:.85em}table.t td,table.t th{border:1px solid #ccc;padding:3px 7px}
+pre{white-space:pre-wrap;font-size:.85em;text-align:left}
+.missing{border-left:3px solid #dc503c;padding-left:8px}
+"""
+
+_XHTML = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n'
+          '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" '
+          'xml:lang="{lang}" lang="{lang}"><head><meta charset="utf-8"/><title>{title}</title>'
+          '<link rel="stylesheet" type="text/css" href="style.css"/></head><body{attrs}>{body}</body></html>')
+
+
+def _to_xhtml(fragment: str) -> str:
+    """The HTML this module writes is loose HTML5; an EPUB needs well-formed XML."""
+    fragment = re.sub(r'<span class="q[^"]*">(.)</span>', r"\1", fragment)  # e-readers bring their own CJK quotes
+    fragment = re.sub(r"<(img|br|hr)\b([^>]*?)\s*/?>", r"<\1\2/>", fragment)
+    return fragment
+
+
+def render_epub(doc: dict, job_dir: Path, out_path: Path) -> Path:
+    """Reflowable EPUB 3: one file per chapter, linked endnotes, a navigation document, and the
+    source's printed page numbers as a page list so passages can be cited against the original."""
+    import uuid
+    import zipfile
+    from datetime import datetime, timezone
+
+    assets = _Assets(job_dir, embed=False)
+    blocks = [b for b in doc["blocks"] if not b.get("margin")]
+    strip = lambda t: _TOKEN.sub("", t or "").strip()
+    head = next((b for b in blocks if b["kind"] in ("title", "heading")), None)
+    title = strip(head.get("translation") or head["text"]) if head else Path(doc["source"]).stem
+    orig_title = strip(head["text"]) if head and head.get("translation") else ""
+    given = (doc.get("meta") or {}).get("title")
+    if given:
+        title, orig_title, head = (doc["meta"].get("title_tr") or given), given, None
+    author = (doc.get("meta") or {}).get("author", "")
+    lang = "zh-CN"
+    labels = doc.get("page_labels") or {}
+    front = doc.get("front") or {}
+
+    drop, on = set(), False  # the source contents page is replaced by the navigation document
+    for b in blocks:
+        if b["kind"] == "heading":
+            on = bool(_CONTENTS.match(b.get("text") or ""))
+        if on:
+            drop.add(id(b))
+    head_text = (head.get("text") or "").strip().lower() if head else ""
+    blocks = [b for b in blocks if id(b) not in drop and b is not head and not b.get("hidden")
+              and not (b["kind"] == "heading" and (b.get("text") or "").strip().lower() == head_text)]
+    levelled = any((b.get("level") or 1) > 1 for b in blocks if b["kind"] == "heading")
+    is_chapter = lambda b: b["kind"] == "heading" and (b.get("level") or 1) == 1 and levelled
+    for b in blocks:
+        if b["kind"] == "heading":
+            b["chapter"] = is_chapter(b)
+
+    sections: list[list[dict]] = [[]]
+    for b in blocks:
+        if is_chapter(b) and sections[-1]:
+            sections.append([])
+        sections[-1].append(b)
+    sections = [sec for sec in sections if sec]
+
+    files: list[tuple[str, str, str]] = []  # name, title, body
+    toc: list[tuple[int, str, str]] = []  # level, text, href
+    pages: list[tuple[str, str]] = []  # label, href
+    if front.get("cover"):
+        files.append(("cover.xhtml", "封面", f'<div class="frontpage"><img src="{front["cover"][0]}" alt="封面"/></div>'))
+    tp = (f'<div class="titlepage"><h1>{_esc(title)}</h1>'
+          + (f'<p class="orig">{_esc(orig_title)}</p>' if orig_title else "")
+          + (f'<p class="au">{_esc(author)}</p>' if author else "") + "</div>")
+    tp += "".join(f'<div class="frontpage"><img src="{r}" alt="原书目录"/></div>' for r in front.get("contents", []))
+    files.append(("title.xhtml", title, tp))
+
+    back = False
+    for si, sec in enumerate(sections):
+        name = f"s{si + 1:03d}.xhtml"
+        parts, page = [], None
+        for b in sec:
+            if b["page"] != page:
+                page = b["page"]
+                lab = labels.get(str(page))
+                if lab:
+                    pid = f"pg{page}"
+                    parts.append(f'<p class="pgno"><span epub:type="pagebreak" role="doc-pagebreak" id="{pid}" '
+                                 f'aria-label="{_esc(lab)}"></span>〔原书第 {_esc(lab)} 页〕</p>')
+                    pages.append((lab, f"{name}#{pid}"))
+            html_b = _block_html(b, assets, False)
+            if b["kind"] == "heading" and (b.get("translation") or b.get("text")):
+                lvl1 = is_chapter(b) or not levelled
+                if lvl1:
+                    back = bool(re.match(r"^(end)?notes$|^bibliography$|^references$|^index$", (b.get("text") or "").strip().lower()))
+                if lvl1 or ((b.get("level") or 1) == 2 and not back):
+                    label = (f'{b["num"]}　' if b.get("num") else "") + strip(b.get("translation") or b["text"])
+                    toc.append((1 if lvl1 else 2, label, f'{name}#h-{b.get("id", "")}'))
+            parts.append(html_b)
+        first = next((b for b in sec if b["kind"] == "heading"), None)
+        files.append((name, strip((first or {}).get("translation") or (first or {}).get("text") or title), "".join(parts)))
+
+    # links written as "#id" must name the file the id lives in
+    where: dict[str, str] = {}
+    for name, _, body in files:
+        for m in re.finditer(r'\bid="([^"]+)"', body):
+            where.setdefault(m.group(1), name)
+    fix = lambda body, name: re.sub(
+        r'href="#([^"]+)"', lambda m: f'href="{"" if where.get(m.group(1), name) == name else where[m.group(1)]}#{m.group(1)}"', body)
+
+    used: set[str] = set()
+    out_files: dict[str, str] = {}
+    for name, ttl, body in files:
+        body = fix(_to_xhtml(body), name)
+        used.update(re.findall(r'src="(assets/[^"]+)"', body))
+        out_files[name] = _XHTML.format(lang=lang, title=_esc(ttl), attrs="", body=body)
+
+    def nav_list(items: list[tuple[int, str, str]]) -> str:
+        out, open_sub = ["<ol>"], False
+        for i, (lvl, text, href) in enumerate(items):
+            if lvl == 1:
+                if open_sub:
+                    out.append("</ol>")
+                    open_sub = False
+                if i:
+                    out.append("</li>")
+                out.append(f'<li><a href="{href}">{_esc(text)}</a>')
+            else:
+                if not open_sub:
+                    if not i:
+                        out.append("<li><span>正文</span>")
+                    out.append("<ol>")
+                    open_sub = True
+                out.append(f'<li><a href="{href}">{_esc(text)}</a></li>')
+        if open_sub:
+            out.append("</ol>")
+        if items:
+            out.append("</li>")
+        out.append("</ol>")
+        return "".join(out)
+
+    if not toc:
+        toc = [(1, title, files[-1][0])]
+    nav = (f'<nav epub:type="toc" id="toc"><h1>目录</h1>{nav_list(toc)}</nav>'
+           + (f'<nav epub:type="page-list" id="pages" hidden="hidden"><h2>原书页码</h2><ol>'
+              + "".join(f'<li><a href="{h}">{_esc(l)}</a></li>' for l, h in pages) + "</ol></nav>" if pages else ""))
+    out_files["nav.xhtml"] = _XHTML.format(lang=lang, title="目录", attrs="", body=nav)
+
+    mime = lambda n: {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+                      "svg": "image/svg+xml", "webp": "image/webp"}.get(n.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+    images = sorted(r for r in used if (job_dir / r).exists())
+    cover_img = front.get("cover", [None])[0]
+    book_id = uuid.uuid5(uuid.NAMESPACE_URL, f"papertrans:{doc['source']}:{title}")
+    order = [n for n, _, _ in files]
+    order.insert(2 if front.get("cover") else 1, "nav.xhtml")
+    manifest = ['<item id="css" href="style.css" media-type="text/css"/>']
+    for n in order:
+        prop = ' properties="nav"' if n == "nav.xhtml" else ""
+        manifest.append(f'<item id="{n.split(".")[0]}" href="{n}" media-type="application/xhtml+xml"{prop}/>')
+    for i, r in enumerate(images):
+        prop = ' properties="cover-image"' if r == cover_img else ""
+        manifest.append(f'<item id="img{i}" href="{r}" media-type="{mime(r)}"{prop}/>')
+    opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
+           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="zh-CN">'
+           '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+           f'<dc:identifier id="bookid">urn:uuid:{book_id}</dc:identifier><dc:title>{_esc(title)}</dc:title>'
+           f'<dc:language>{lang}</dc:language>' + (f'<dc:creator>{_esc(author)}</dc:creator>' if author else "")
+           + f'<meta property="dcterms:modified">{datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}</meta>'
+           + ('<meta name="cover" content="img%d"/>' % images.index(cover_img) if cover_img in images else "")
+           + "</metadata><manifest>" + "".join(manifest) + "</manifest><spine>"
+           + "".join(f'<itemref idref="{n.split(".")[0]}"/>' for n in order) + "</spine></package>")
+    container = ('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                 '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+                 "</rootfiles></container>")
+    with zipfile.ZipFile(out_path, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        z.writestr("META-INF/container.xml", container, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/content.opf", opf, compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/style.css", CSS_EPUB, compress_type=zipfile.ZIP_DEFLATED)
+        for n, text in out_files.items():
+            z.writestr(f"OEBPS/{n}", text, compress_type=zipfile.ZIP_DEFLATED)
+        for r in images:
+            z.write(job_dir / r, f"OEBPS/{r}", compress_type=zipfile.ZIP_STORED)
+    return out_path
 
 
 def find_chrome() -> str | None:

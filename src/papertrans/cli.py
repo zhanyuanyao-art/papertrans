@@ -75,6 +75,8 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--no-figure-text", action="store_true", help="skip the translated legend of text inside figures")
     t.add_argument("--no-glossary", action="store_true", help="skip the document-wide glossary pass")
     t.add_argument("--glossary", type=Path, help="CSV with source,target columns; overrides the automatic glossary")
+    t.add_argument("--title", help="title of the work, when the PDF's first heading is not the title")
+    t.add_argument("--author", help="author line for the title page and e-book metadata")
     t.add_argument("--proofread", action="store_true",
                    help="second pass: check every translation against its source and polish it (about doubles the cost)")
     t.add_argument("--polish", action="store_true",
@@ -169,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                   latex_formulas=a.latex_formulas, force_ocr={"auto": None, "on": True, "off": False}[a.ocr],
                   parser=a.parser, translate_references=a.references, translate_tables=not a.no_tables,
                   figure_text=not a.no_figure_text, use_glossary=not a.no_glossary, glossary_file=a.glossary,
-                  proofread=a.proofread, polish=a.polish, dual=not a.mono, pdf=a.to_pdf, workers=a.workers)
+                  title=a.title, author=a.author, proofread=a.proofread, polish=a.polish, dual=not a.mono, pdf=a.to_pdf, workers=a.workers)
     last = {"stage": "", "pct": -1}
     tty = sys.stderr.isatty()
 

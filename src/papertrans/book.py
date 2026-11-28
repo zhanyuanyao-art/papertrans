@@ -302,6 +302,95 @@ def tidy_text(blocks: list[dict]) -> None:
             b["translation"] = new
 
 
+_TOC_LINE = re.compile(r"^\s*(\d{1,2})[.\s]+(\S.*?)\s*(?:[.\s]{3,}\S+|\s+\d{1,4})?\s*$")
+
+
+def find_chapters(blocks: list, pdf_path: Path) -> list:
+    """Use the source's own contents page to pin down the chapter openers. Runs before translation,
+    on Block objects, and returns the list (it may insert titles that layout analysis dropped).
+
+    Each numbered contents entry ("3. Growing Up") is looked up among the short lines of the body.
+    A match becomes a chapter heading carrying that number. An entry with no matching block is
+    searched for in the page text between its neighbours and, when a line there equals the title,
+    put back as a heading.
+    """
+    from .parse import Block
+
+    head = next((b for b in blocks if b.kind == "heading" and _CONTENTS.match(b.text or "")), None)
+    if head is None:
+        return blocks
+    try:
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(str(pdf_path))
+    except Exception:
+        return blocks
+    later = [b.page for b in blocks if b.kind == "heading" and b.page > head.page]
+    last = min(later[0] if later else head.page + 1, head.page + 6)
+    entries: list[tuple[str, str]] = []
+    for p in range(head.page, last + 1):
+        if not 0 < p <= len(pdf):
+            continue
+        for line in pdf[p - 1].get_textpage().get_text_range().splitlines():
+            m = _TOC_LINE.match(line)
+            if m and (not entries or int(m.group(1)) == int(entries[-1][0]) + 1):
+                entries.append((m.group(1), m.group(2)))
+    if len(entries) < 3:
+        return blocks
+    strip_no = lambda t: re.sub(r"^\s*\d{1,2}[.:\s]+", "", t or "")
+    key = lambda t: re.sub(r"[^a-z0-9]+", "", strip_no(t).lower())
+    found: dict[str, object] = {}
+    start = 0
+    body = [b for b in blocks if b.page >= last and b.kind in ("heading", "text", "title") and 0 < len(b.text or "") <= 70]
+    for num, title in entries:
+        full, short = key(title), key(title.split(":")[0])
+        for pos in range(start, len(body)):
+            b = body[pos]
+            k = key(b.text)
+            if k and k in (full, short):
+                b.kind, b.level, b.num, b.text = "heading", 1, num, strip_no(b.text) or b.text
+                found[num] = b
+                start = pos + 1
+                break
+    # entries that have no block: read the title off the page text
+    out = list(blocks)
+    for i, (num, title) in enumerate(entries):
+        if num in found:
+            continue
+        lo = max([found[n].page for n, _ in entries[:i] if n in found] or [last])
+        hi = min([found[n].page for n, _ in entries[i + 1:] if n in found] or [len(pdf)])
+        short = key(title.split(":")[0])
+        for p in range(lo, hi + 1):
+            if not 0 < p <= len(pdf):
+                continue
+            lines = pdf[p - 1].get_textpage().get_text_range().splitlines()
+            if any(key(l) == short and len(l.strip()) <= 70 for l in lines):
+                nb = Block(id=f"ch{num}", kind="heading", page=p, text=title.split(":")[0].strip(), level=1, num=num)
+                at = next((j for j, b in enumerate(out) if b.page >= p), len(out))
+                out.insert(at, nb)
+                found[num] = nb
+                break
+    for i, b in enumerate(out):  # a bare chapter number or drop-cap letter left next to a chapter title
+        if b.num:
+            for nb in out[max(0, i - 2): i] + out[i + 1: i + 3]:
+                if nb.page == b.page and nb.kind in ("heading", "text") and re.fullmatch(r"\s*(\d{1,2}|[A-Z])\s*", nb.text or ""):
+                    nb.hidden = nb.skip = True
+    return out
+
+
+_DROP_CAP = re.compile(r"^([A-Z]) ([A-Z]+)\b")
+
+
+def fix_drop_caps(blocks: list) -> None:
+    """A drop cap is extracted apart from its word ("T HE MOST ..."). Put it back, except where the
+    letter is a word of its own ("I HAD ...", "A LOT ...")."""
+    for b in blocks:
+        if b.kind != "text" or not b.text:
+            continue
+        m = _DROP_CAP.match(b.text)
+        if m and (m.group(1) not in "AI" or len(m.group(2)) == 1):
+            b.text = m.group(1) + b.text[2:]
+
+
 def polish(doc: dict, pdf_path: Path, job_dir: Path | None = None) -> dict:
     if job_dir is not None:
         keep_front_pages(doc, pdf_path, job_dir)
@@ -309,7 +398,7 @@ def polish(doc: dict, pdf_path: Path, job_dir: Path | None = None) -> dict:
         import pypdfium2 as pdfium
         author = (pdfium.PdfDocument(str(pdf_path)).get_metadata_dict().get("Author") or "").strip()
         if author:
-            doc.setdefault("meta", {})["author"] = author
+            doc.setdefault("meta", {}).setdefault("author", author)
     except Exception:
         pass
     blocks = doc["blocks"]

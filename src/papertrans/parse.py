@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import platform
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
@@ -23,7 +24,7 @@ from typing import Callable, Iterable
 from . import pdftext
 
 TRANSLATABLE = {"title", "heading", "text", "list_item", "caption", "footnote"}
-PARSE_VERSION = 8  # bump to invalidate parsed/*.json written by older code
+PARSE_VERSION = 11  # bump to invalidate parsed/*.json written by older code
 
 
 @dataclass
@@ -44,6 +45,9 @@ class Block:
     margin: bool = False  # marginal note on a scanned page (handwriting, annotations)
     fallback: bool = False  # structure failed its self-check: show the original crop instead
     em_w: float = 0.0  # width of the original in units of the body font size (keeps crops in proportion)
+    indent: bool | None = None  # first line indented (a paragraph starts here) / flush (it may continue one)
+    num: str = ""  # chapter number, kept apart from the title
+    hidden: bool = False  # kept for the record but not rendered (a bare chapter number, ...)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -350,6 +354,82 @@ def _apply_pdf_text(b, pages: _Pages, job_dir: Path, page_no: int | None = None,
         b.text, b.spans = text, spans
 
 
+def _split_paragraphs(b: Block, pages: _Pages) -> list[Block]:
+    """Split a text block wherever a line starts with a first-line indent.
+
+    Books set without space between paragraphs mark them only by that indent, and layout analysis
+    then returns a whole page as one block. The block's own text is kept and cut at the words
+    that open each indented line, so nothing is re-read from the PDF.
+    """
+    if not b.bbox or len(b.text) < 40:
+        return [b]
+    chars = [c for c in pdftext.chars_in(pages.chars(b.page), b.bbox) if not c.gen and c.ch.strip()]
+    if len(chars) < 40:
+        return [b]
+    body = _body_size(chars) or 10.0
+    heights = sorted(c.b - c.t for c in chars)
+    lh = max(heights[len(heights) // 2], 1.0)  # glyph height: reliable even when font size is not
+    lines: list[list] = []
+    for c in chars:
+        if lines and abs(c.y - lines[-1][-1].y) < 0.6 * lh and c.l >= lines[-1][0].l - lh:
+            lines[-1].append(c)
+        else:
+            lines.append([c])
+    lines = [ln for ln in lines if len(ln) >= 2]
+    if len(lines) < 2:
+        return [b]
+    lefts = [min(c.l for c in ln) for ln in lines]
+    rounded = [round(x) for x in lefts]
+    base = max(set(rounded), key=rounded.count)
+    if rounded.count(base) + sum(1 for x in rounded if abs(x - base) == 1) < 0.5 * len(lines) and len(lines) > 3:
+        return [b]  # centred or ragged text: no stable left edge to measure an indent from
+    em = max(lh * 1.3, 6.0)
+    is_start = [0.7 * em < x - base < 5 * em for x in lefts]
+    b.indent = is_start[0] if abs(lefts[0] - base) < 5 * em else None
+    starts = [i for i in range(1, len(lines)) if is_start[i]]
+    if not starts:
+        return [b]
+    # Compare on letters and digits only: ligatures, quote styles and hyphenation differ between the
+    # layout text and the PDF's characters, and one such difference must not block the whole split.
+    flat_chars, idx = [], []
+    for i, ch in enumerate(b.text):
+        for n in unicodedata.normalize("NFKC", ch):
+            if n.isalnum():
+                flat_chars.append(n.lower())
+                idx.append(i)
+    flat = "".join(flat_chars)
+    key_of = lambda ln: "".join(n.lower() for c in ln for n in unicodedata.normalize("NFKC", c.ch) if n.isalnum())[:16]
+    cuts, kept, pos = [], [], 0
+    for i in starts:
+        key = key_of(lines[i])
+        at = flat.find(key, pos) if len(key) >= 5 else -1
+        if at <= 0:
+            continue  # this paragraph start cannot be located in the text: leave it joined to the previous one
+        cuts.append(at)
+        kept.append(i)
+        pos = at + 1
+    if not cuts:
+        return [b]
+    bounds = []
+    for at in cuts:
+        j = idx[at]
+        while j > 0 and not b.text[j - 1].isspace():
+            j -= 1  # keep an opening quote or bracket with its paragraph
+        bounds.append(j)
+    out = []
+    for k, (a0, z0) in enumerate(zip([0] + bounds, bounds + [len(b.text)])):
+        seg = b.text[a0:z0].strip()
+        if not seg:
+            continue
+        grp = lines[([0] + kept)[k]: (kept + [len(lines)])[k]]
+        cs = [c for ln in grp for c in ln] or chars
+        nb = Block(id=f"{b.id}.{k}", kind=b.kind, page=b.page, text=seg,
+                   bbox=[min(c.l for c in cs), min(c.t for c in cs), max(c.r for c in cs), max(c.b for c in cs)])
+        nb.indent = b.indent if k == 0 else True
+        out.append(nb)
+    return out if len(out) > 1 else [b]
+
+
 def _body_size(chars: list) -> float:
     sizes = sorted(round(c.size, 1) for c in chars if not c.gen and c.ch.strip())
     return sizes[len(sizes) // 2] if sizes else 0.0
@@ -499,7 +579,29 @@ def _blocks_from_doc(doc, job_dir: Path, prefix: str, pdf=None, scanned: bool = 
         elif not b.text:
             continue
         elif kind in TRANSLATABLE and pages.pdf is not None and bbox:
-            _apply_pdf_text(b, pages, job_dir)
+            whole = [b]
+            provs = list(getattr(item, "prov", None) or [])
+            if kind == "text" and len(provs) > 1:
+                # one item running over several pages: one block per page, cut at the recorded offsets
+                per_page = []
+                for j, pv in enumerate(provs):
+                    pg = doc.pages.get(pv.page_no)
+                    span = getattr(pv, "charspan", None)
+                    if pg is None or not span:
+                        per_page = []
+                        break
+                    seg = b.text[span[0]:span[1]].strip()
+                    if seg:
+                        per_page.append(Block(id=b.id if j == 0 else f"{b.id}p{j}", kind=kind, page=pv.page_no,
+                                              bbox=_bbox_topleft(pv, pg), text=seg))
+                if per_page and sum(len(x.text) for x in per_page) >= 0.9 * len(b.text):
+                    whole = per_page
+            for w in whole:
+                parts = _split_paragraphs(w, pages) if kind == "text" else [w]
+                for part in parts:
+                    _apply_pdf_text(part, pages, job_dir)
+                blocks.extend(parts)
+            continue
         blocks.append(b)
     if scanned and conv_pages:
         blocks = _recover_orphans(blocks, conv_pages, pages, job_dir, prefix)
@@ -623,7 +725,8 @@ def merge_fragments(blocks: list[Block], page_sizes: dict[str, list[float]]) -> 
                 overlap = min(prev.bbox[2], b.bbox[2]) - max(prev.bbox[0], b.bbox[0])
                 join = -0.03 * h < gap < 0.04 * h and overlap > 0
             elif b.page == prev.page + 1:
-                join = b.text[:1].islower()
+                # the next page opens mid-sentence: lower case, or a first line that is not indented
+                join = b.text[:1].islower() or (b.indent is False and prev.indent is not None)
             if join:
                 _renumber(b, prev.spans)
                 sep = "" if prev.text.endswith("-") and b.text[:1].islower() else " "
