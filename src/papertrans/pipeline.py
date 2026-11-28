@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import parse, render, translate
+from . import book, parse, render, translate
 
 
 @dataclass
@@ -31,6 +32,8 @@ class Options:
     dual: bool = True
     pdf: bool = False
     workers: int = 8
+    proofread: bool = False  # second pass: an editor checks each translation against its source
+    polish: bool = False  # third pass: rewrite into the target language's own sentence structure
     chunk_pages: int = 10
 
 
@@ -101,8 +104,10 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
 
     # 3. translate (cached, resumable)
     segments, prev = [], ""
+    notes = book.note_ids(blocks)  # endnotes keep their citations in the source language
     for b in todo:
-        segments.append({"id": b.id, "type": b.kind, "text": b.text, "context": prev[-300:]})
+        segments.append({"id": b.id, "type": "note" if b.id in notes else b.kind, "text": b.text,
+                         "context": "" if b.id in notes else prev[-300:]})
         prev = b.text
     if opt.translate_tables:
         for b in blocks:
@@ -116,10 +121,39 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
                 segments.append({"id": f"{b.id}#l{i}", "type": "figure_label", "text": lab["text"], "context": ""})
     cache = translate.Cache(job_dir / "cache.sqlite")
     t1 = time.time()
+    note_segs = [s for s in segments if s["type"] == "note"]
     results, failed = translate.translate_segments(
-        translator, segments, opt.src, opt.tgt, cache, glossary, workers=opt.workers,
-        on_progress=lambda d, t: prog("translate", d, t))
+        translator, [s for s in segments if s["type"] != "note"], opt.src, opt.tgt, cache, glossary,
+        workers=opt.workers, on_progress=lambda d, t: prog("translate", d, t))
+    note_res, note_stats = translate.translate_notes(translator, note_segs, opt.src, opt.tgt, cache, workers=opt.workers,
+                                                     on_progress=lambda d, t: prog("notes", d, t))
+    results.update(note_res)
     t_translate = time.time() - t1
+
+    review_stats: dict = {}
+    polish_stats: dict = {}
+    for mode, on in (("proofread", opt.proofread), ("polish", opt.polish)):
+        if not on:
+            continue
+        cjk = re.compile(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+        items = []
+        for s in segments:
+            d = results.get(s["id"])
+            if s["type"] == "note" or (mode == "polish" and s["type"] not in ("text", "list_item", "caption", "footnote")):
+                continue  # notes are citations; headings and labels have no sentence structure to rework
+            if not d or d.strip() == s["text"].strip() or len(s["text"]) < 12:
+                continue
+            if opt.tgt.startswith(("zh", "ja", "ko")) and len(cjk.findall(d)) < 0.15 * len(d):
+                continue  # essentially a citation left in the source language: nothing to edit
+            items.append({"id": s["id"], "text": s["text"], "draft": d})
+        changed, st = translate.review_segments(
+            translator, items, opt.src, opt.tgt, cache, glossary, workers=opt.workers,
+            on_progress=lambda d, t, m=mode: prog(m, d, t), mode=mode)
+        results.update(changed)
+        if mode == "polish":
+            polish_stats = st
+        else:
+            review_stats = st
 
     for b in blocks:
         if b.kind in parse.TRANSLATABLE:
@@ -145,6 +179,15 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
         "formulas": sum(1 for b in blocks if b.kind == "formula"),
     }
 
+    if note_segs:
+        doc["stats"]["endnotes"] = note_stats
+    if review_stats:
+        doc["stats"]["proofread"] = review_stats
+    if polish_stats:
+        doc["stats"]["polish"] = polish_stats
+    doc["stats"]["usage"] = getattr(translator, "usage", {})
+    doc["stats"]["notes"] = book.polish(doc, pdf_path, job_dir)
+
     # 4. render
     prog("render", 0, 1)
     stem = pdf_path.stem
@@ -161,6 +204,8 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
     if opt.pdf:
         for key, src in (("pdf", mono_html), ("dual_pdf", dual_html)):
             pdf = render.html_to_pdf(src, src.with_suffix(".pdf"))
+            if pdf and key == "pdf" and render.fill_toc_pages(src, pdf):
+                pdf = render.html_to_pdf(src, src.with_suffix(".pdf"))  # same layout, now with page numbers
             if pdf:
                 outputs[key] = str(pdf)
     doc["outputs"] = outputs

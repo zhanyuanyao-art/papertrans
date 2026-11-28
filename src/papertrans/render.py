@@ -32,6 +32,19 @@ header.doc .meta{margin:8px 0 0;color:var(--muted);font:12.5px/1.6 var(--sans)}
 .row>div{min-width:0;overflow-wrap:anywhere}
 .full{margin:18px 0;text-align:center}
 .full img{max-width:100%;height:auto;background:#fff;border-radius:3px}
+.full img.fig{max-height:70vh;width:auto;object-fit:contain}
+.frontpage{text-align:center;margin:0 0 28px}.frontpage img{max-width:100%;max-height:92vh;height:auto;box-shadow:0 1px 8px rgba(0,0,0,.18)}
+@media print{.frontpage{break-after:page;margin:0;height:250mm;display:flex;align-items:center;justify-content:center}
+.frontpage img{max-height:250mm;max-width:100%;box-shadow:none}}
+.q{font-family:"STFangsong","FangSong","Source Han Serif SC","Noto Serif CJK SC","SimSun",serif}
+.q.qo.qt{margin-left:-.5em}.q.qc.qt{margin-right:-.5em}
+sup.nr{font:600 .68em/0 var(--sans);margin:0 1px}sup.nr a,.note>a.nn,.toc a{color:var(--accent);text-decoration:none}
+.note{font-size:.9em}.note>a.nn{font:600 .92em var(--sans);margin-right:.5em}
+.toc{margin:8px 0 34px;font-family:var(--sans)}.toc b{display:block;font-size:20px;margin-bottom:10px}
+.toc a{display:block;padding:3px 0;color:var(--fg);line-height:1.5}.toc a.l1{font-weight:600;margin-top:7px}
+.toc a.l2{padding-left:2em;font-size:.9em;color:var(--muted)}.toc .n{display:inline-block;min-width:1.9em;color:var(--accent)}
+h2.h.l1{font-size:25px;margin:2.2em 0 .9em;padding-bottom:.35em;border-bottom:2px solid var(--accent)}
+h2.h.l1 .n{color:var(--accent);margin-right:.5em}
 .h{font-family:var(--sans);font-weight:700;line-height:1.4;margin:1.3em 0 .5em}
 h2.h{font-size:20px}h3.h{font-size:17.5px}h4.h{font-size:16px}
 .title{font:700 22px/1.4 var(--sans);margin:.4em 0}
@@ -69,7 +82,50 @@ main{max-width:760px;margin:0 auto;padding:40px 20px 90px;font-family:var(--seri
 .pagemark::after{content:"";flex:1;border-top:1px solid var(--line)}
 @page{size:A4;margin:22mm 22mm 20mm;@bottom-center{content:counter(page);font:9pt sans-serif;color:#8a8f98}}
 @media print{main{max-width:none;padding:0;font-size:11.5pt}body{line-height:1.75}
-.h,.pagemark{break-after:avoid}.full,.notes,table.t{break-inside:avoid}.p{orphans:2;widows:2}}
+.h,.pagemark{break-after:avoid}h2.h.l1{break-before:page;margin-top:0}.toc{break-after:page}.full img.fig{max-height:130mm}.full,.notes,table.t{break-inside:avoid}.p{orphans:2;widows:2}}
+"""
+
+# Long born-digital documents are typeset as a book: trade-book page, title page, chapter openers,
+# contents with page numbers, close-set paragraphs.
+CSS_BOOK = """
+.titlepage{text-align:center;padding:14vh 0 10vh}
+.titlepage h1{font:700 34px/1.4 var(--serif);margin:0 0 .5em;letter-spacing:.06em}
+.titlepage .orig{font:italic 17px/1.5 Georgia,serif;color:var(--muted);margin:0 0 3.2em}
+.titlepage .au{font:18px/1.6 var(--serif);margin:0;letter-spacing:.08em}
+.titlepage .meta{font:12px/1.7 var(--sans);color:var(--muted);margin-top:16vh}
+main.book .p{margin:0;line-height:1.85}
+main.book h2.h.l1{border:0;text-align:center;font:700 27px/1.45 var(--serif);margin:2.6em 0 2em;letter-spacing:.05em}
+main.book h2.h.l1 .n{display:block;margin:0 0 .5em;font:400 46px/1 Georgia,serif;color:var(--muted)}
+main.book h3.h,main.book h2.h:not(.l1){font:700 17.5px/1.5 var(--sans);margin:1.9em 0 .7em}
+main.book .note{font-size:.86em;line-height:1.65;text-indent:0;padding-left:2.6em;position:relative;margin:0 0 .35em}
+main.book .note>a.nn{position:absolute;left:0;width:2.1em;text-align:right;margin:0}
+main.book .pmw{position:relative;height:0}
+main.book .pm{position:absolute;left:-3.4em;top:.45em;width:2.8em;text-align:right;font:11px/1 Georgia,serif;color:#9aa0a8}
+@media screen and (max-width:900px){main.book .pm{display:none}}
+main.book .chrange{text-align:center;font:12.5px/1 var(--sans);color:var(--muted);letter-spacing:.08em;margin:-1.4em 0 2.6em}
+main.book .toc{font-family:var(--serif)}
+main.book .toc b{font:700 24px/1.4 var(--serif);text-align:center;margin:0 0 1.4em;letter-spacing:.3em}
+main.book .toc a{display:flex;align-items:baseline;gap:.5em;padding:2px 0}
+main.book .toc a.l1{margin-top:.75em;font-weight:700}
+main.book .toc a.l2{padding-left:2.4em;font-size:.92em;color:var(--fg)}
+main.book .toc .t{flex:0 1 auto}
+main.book .toc .dots{flex:1;border-bottom:.6px dotted #b5b9c0;transform:translateY(-.3em);min-width:1.5em}
+main.book sup.nr{font-weight:400;font-family:Georgia,serif}main.book sup.nr a{color:#555}
+main.book .toc a.l1 .t{letter-spacing:.03em}
+main.book .toc .pg{flex:none;min-width:1.8em;text-align:right;font:400 .95em Georgia,serif;color:var(--fg)}
+@page{size:170mm 240mm;margin:22mm 20mm 21mm 8mm;
+ @top-center{content:"__RUNHEAD__";font:8pt "Songti SC","Source Han Serif SC",serif;color:#8a8f98;letter-spacing:.12em}
+ @bottom-center{content:counter(page);font:9pt Georgia,serif;color:#555}}
+@page:first{margin:0;@top-center{content:none}@bottom-center{content:none}}
+@media print{main.book{font-size:10.6pt;padding-left:12mm}
+.frontpage.cover{margin-left:-12mm}
+.frontpage{height:196mm}.frontpage img{max-height:196mm}
+.frontpage.cover{height:240mm;margin:0}.frontpage.cover img{max-height:240mm;max-width:170mm}
+.titlepage{break-after:page;padding:42mm 0 0}.titlepage .meta{margin-top:70mm}
+main.book h2.h.l1{break-before:page;margin:26mm 0 16mm}
+main.book .pmw{break-after:avoid}main.book .pm{left:-12mm;width:9.5mm;font-size:7.5pt}
+main.book .chrange{margin:-11mm 0 14mm;font-size:8.5pt;break-after:avoid}
+main.book .full img.fig{max-height:90mm}}
 """
 
 CSS_DUAL = """
@@ -88,7 +144,8 @@ main{max-width:1200px;margin:0 auto;padding:32px 16px 80px}
 @media print{body{font-size:11.5px;line-height:1.7}.src{font-size:10.5px}main{max-width:none;padding:0}
 header.doc{margin-bottom:6px}header.doc h1{font-size:18px}
 .row{gap:18px;break-inside:avoid}.full,.notes{break-inside:avoid}.pagemark{break-after:avoid;margin:6px 0}
-.scanpage{break-after:page}.scanpage img.scan{position:static;max-height:150mm;width:auto;max-width:100%}}
+.scanpage{break-after:page}.scanpage img.scan{position:static;max-height:150mm;width:auto;max-width:100%}
+.frontpage{height:180mm}.frontpage img{max-height:180mm}}
 """
 
 MATHJAX = """
@@ -124,12 +181,43 @@ class _Assets:
 
 
 _TOKEN = re.compile(r"\{([ms]\d+)\}")
+_CONTENTS = re.compile(r"^\s*(table of )?contents\s*$|^\s*目\s*录\s*$", re.I)
+
+
+_CJK = re.compile(r"[\u3400-\u9fff]")
+_QUOTE = re.compile(r"[“”‘’]")
+_CJK_PUNCT = "，。；：、！？）》」』…—"
+_OPEN_BEFORE = "，。；：、！？（《「『“‘"
+
+
+def _cjk_quotes(out: str) -> str:
+    """Draw curly quotes with full-width CJK glyphs.
+
+    Most Chinese text faces (Songti, Kaiti, PingFang) ship Western-width quote glyphs, which look
+    foreign between Han characters. The quote is given a face with full-width quotes, and the blank
+    half of that glyph is pulled in where it meets other punctuation.
+    """
+    if len(_CJK.findall(out)) < 0.15 * len(out):
+        return out  # a source-language line, such as a citation: leave its quotes alone
+
+    def sub(m):
+        ch, i, j = m.group(0), m.start(), m.end()
+        prev, nxt = out[i - 1] if i else "", out[j] if j < len(out) else ""
+        if ch == "’" and prev.isascii() and prev.isalnum() and nxt.isascii() and nxt.isalnum():
+            return ch  # an apostrophe inside a Latin word
+        if ch in "“‘":
+            cls = "q qo" + (" qt" if prev in _OPEN_BEFORE else "")
+        else:
+            cls = "q qc" + (" qt" if nxt in _CJK_PUNCT or nxt in "”’" else "")
+        return f'<span class="{cls}">{ch}</span>'
+
+    return _QUOTE.sub(sub, out)
 
 
 def _inline(text: str, b: dict, assets: "_Assets") -> str:
     """Escape text and put lifted-out math crops and footnote markers back in place."""
     spans = {s["id"]: s for s in b.get("spans") or []}
-    out = _esc(text)
+    out = _cjk_quotes(_esc(text))
     if not spans:
         return out
 
@@ -176,15 +264,39 @@ def _table_html(b: dict, translated: bool, assets: "_Assets | None" = None) -> s
 
 def _text_block(b: dict, side_by_side: bool, assets: "_Assets") -> str:
     kind = b["kind"]
+    if b.get("hidden"):
+        return ""
     tr = b.get("translation") or ""
     src = b.get("text") or ""
-    shown = _inline(tr or src, b, assets)
+    refs = b.get("note_refs") if tr else None
+    if refs:  # endnote markers become superscript links to the note
+        out, pos = [], 0
+        for st, en, g, n in refs:
+            out.append(_inline(tr[pos:st].rstrip(" \u00a0"), b, assets))
+            out.append(f'<sup class="nr"><a id="r{g}-{n}" href="#n{g}-{n}">{n}</a></sup>')
+            pos = en
+        out.append(_inline(tr[pos:], b, assets))
+        shown = "".join(out)
+    else:
+        shown = _inline(tr or src, b, assets)
     cls = {"title": "title", "caption": "caption", "footnote": "footnote", "text": "p", "list_item": "li"}.get(kind, "")
     if not tr and not b.get("skip"):
         cls += " missing"
     if kind == "heading":
         tag = f"h{min(4, 1 + max(1, b.get('level') or 1))}"
-        right = f'<{tag} class="h {cls}">{shown}</{tag}>'
+        if b.get("num"):
+            shown = f'<span class="n">{_esc(b["num"])}</span>{shown}'
+            cls += " l1" if b.get("chapter") else ""
+        elif b.get("chapter"):
+            cls += " l1"
+        right = f'<{tag} class="h {cls}" id="h-{_esc(str(b.get("id", "")))}">{shown}</{tag}>'
+        if b.get("chapter") and b.get("orig_pages"):
+            right += f'<div class="chrange">原书第 {_esc(b["orig_pages"])} 页</div>'
+    elif b.get("note"):
+        nt = b["note"]
+        body = re.sub(r"^\s*\d{1,3}[.\s\u3000]*", "", shown, count=1)
+        back = f' href="#r{nt["g"]}-{nt["n"]}"' if nt.get("linked") else ""
+        right = f'<div class="li note {cls}" id="n{nt["g"]}-{nt["n"]}"><a class="nn"{back}>{nt["n"]}</a>{body}</div>'
     elif kind == "list_item":
         right = f'<div class="{cls}">• {re.sub(r"^[•·∙◦▪–-]\s*", "", shown)}</div>'
     else:
@@ -266,10 +378,65 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
         meta.append("扫描件，经文字识别后翻译")
     meta.append("机器翻译，未经人工校对")
     warn = f'<br><b>有 {stats["failed"]} 段未能译出，已用红色标出并保留原文。</b>' if stats.get("failed") else ""
-    parts = [f'<header class="doc"><h1>{_esc(title)}</h1>'
-             + (f'<p class="orig">{_esc(orig_title)}</p>' if orig_title else "")
-             + f'<p class="meta">{" ｜ ".join(meta)}{warn}</p></header>']
+    cover = "".join(f'<div class="frontpage cover"><img src="{assets.url(r)}" alt="原书封面"></div>'
+                    for r in (doc.get("front") or {}).get("cover", []))
+    span = doc["pages"][1] - doc["pages"][0] + 1
+    is_book = span >= 40 and not scanned  # contents and chapter breaks suit books, not papers
+    book = is_book and not dual
+    if book:
+        author = _esc((doc.get("meta") or {}).get("author", ""))
+        parts = [f'<section class="titlepage"><h1>{_esc(title)}</h1>'
+                 + (f'<p class="orig">{_esc(orig_title)}</p>' if orig_title else "")
+                 + (f'<p class="au">{author}</p>' if author else "")
+                 + (f'<p class="meta">{warn[4:]}</p>' if warn else "") + '</section>']  # a title page carries no tool notes
+    else:
+        parts = [f'<header class="doc"><h1>{_esc(title)}</h1>'
+                 + (f'<p class="orig">{_esc(orig_title)}</p>' if orig_title else "")
+                 + f'<p class="meta">{" ｜ ".join(meta)}{warn}</p></header>']
 
+    toc_items = [b for b in blocks if b["kind"] == "heading" and not b.get("hidden") and not b.get("margin")
+                 and b is not head and (b.get("level") or 1) <= 2 and (b.get("translation") or b.get("text"))]
+    head_text = (head.get("text") or "").strip().lower() if head else ""
+    keep, seen_last, back = [], "", False
+    for b in toc_items:  # no repeats of the book title, no doubled running heads, no sub-entries in the back matter
+        t = (b.get("text") or "").strip().lower()
+        lvl1 = (b.get("level") or 1) == 1
+        if lvl1:
+            back = bool(re.match(r"^(end)?notes$|^bibliography$|^references$|^index$", t))
+        if t == head_text or t == seen_last or (back and not lvl1):
+            continue
+        seen_last = t
+        keep.append(b)
+    toc_items = keep
+    has_levels = any((b.get("level") or 1) > 1 for b in toc_items)
+    for b in toc_items:
+        b["chapter"] = is_book and has_levels and (b.get("level") or 1) == 1
+    toc = ""
+    if not dual and is_book and len(toc_items) >= 8:
+        rows = "".join(
+            f'<a class="l{1 if (b.get("level") or 1) == 1 or not has_levels else 2}" href="#h-{_esc(str(b.get("id", "")))}">'
+            + (f'<span class="n">{_esc(b["num"])}</span>' if b.get("num") else "")
+            + f'<span class="t">{_esc(strip(b.get("translation") or b["text"]))}</span>'
+            + '<span class="dots"></span><span class="pg" data-toc="1"></span></a>' for b in toc_items
+            if not _CONTENTS.match(b.get("text") or ""))
+        orig = "".join(f'<div class="frontpage"><img src="{assets.url(r)}" alt="原书目录"></div>'
+                       for r in (doc.get("front") or {}).get("contents", []))
+        toc = f'<nav class="toc"><b>目录</b>{rows}</nav>'
+        parts.insert(0, cover + orig)  # original cover and contents first, then our title block
+        parts.append(toc)
+        cover = ""
+        drop, on = set(), False  # the source contents page is replaced by the generated one
+        for b in blocks:
+            if b["kind"] == "heading":
+                on = bool(_CONTENTS.match(b.get("text") or ""))
+            if on:
+                drop.add(id(b))
+        blocks = [b for b in blocks if id(b) not in drop]
+
+    if cover:
+        parts.insert(0, cover)
+
+    labels = doc.get("page_labels") or {}
     by_page: dict[int, list[dict]] = {}
     for b in blocks:
         by_page.setdefault(b["page"], []).append(b)
@@ -280,7 +447,14 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
         notes = [b for b in items if b.get("margin")]
         if not dual:  # the first heading is already shown in the document header
             main_b = [b for b in main_b if b is not head]
-        parts.append(f'<div class="pagemark">原文第 {page} 页 / 共 {total} 页</div>')
+        if dual or scanned:
+            lab = labels.get(str(page))
+            parts.append(f'<div class="pagemark">原文第 {page} 页 / 共 {total} 页'
+                         + (f'（原书页码 {_esc(lab)}）' if lab else "") + '</div>')
+        else:  # a reading copy: no page rule, only the source page number in the margin for citing
+            lab = labels.get(str(page))
+            parts.append(f'<div class="pmw" id="p{page}"><span class="pm" title="原书页码">{_esc(lab)}</span></div>'
+                         if lab and book else f'<a id="p{page}"></a>')
         if scanned:
             body = "".join(_block_html(b, assets, False) for b in main_b) + _notes_html(notes, assets)
             if dual:
@@ -293,10 +467,12 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
             parts.extend(_block_html(b, assets, dual) for b in main_b)
 
     css = CSS_COMMON + (CSS_DUAL if dual else CSS_MONO)
+    if book:
+        css += CSS_BOOK.replace("__RUNHEAD__", title.replace("\\", "").replace('"', ""))
     page_html = (f'<!doctype html><html lang="zh"><head><meta charset="utf-8">'
                  f'<meta name="viewport" content="width=device-width,initial-scale=1">'
                  f'<title>{_esc(title)}</title><style>{css}</style>{MATHJAX}</head>'
-                 f'<body><main class="{"dual" if dual else "mono"}">{"".join(parts)}</main></body></html>')
+                 f'<body><main class="{"dual" if dual else ("mono book" if book else "mono")}">{"".join(parts)}</main></body></html>')
     out_path.write_text(page_html, "utf-8")
     return out_path
 
@@ -340,6 +516,50 @@ def render_markdown(doc: dict, out_path: Path, dual: bool = False) -> Path:
             lines.append(f"{txt}\n")
     out_path.write_text("\n".join(lines), "utf-8")
     return out_path
+
+
+def toc_targets(pdf_path: Path, count: int) -> list[int] | None:
+    """1-based target pages of the first `count` internal links, i.e. of the contents entries."""
+    try:
+        import ctypes
+
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as c
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        out: list[int] = []
+        for i in range(min(len(pdf), 40)):
+            page = pdf[i]
+            pos, link, found = ctypes.c_int(0), c.FPDF_LINK(), []
+            while c.FPDFLink_Enumerate(page.raw, ctypes.byref(pos), ctypes.byref(link)):
+                dest = c.FPDFLink_GetDest(pdf.raw, link)
+                if not dest:
+                    act = c.FPDFLink_GetAction(link)
+                    dest = c.FPDFAction_GetDest(pdf.raw, act) if act else None
+                if not dest:
+                    continue
+                rect = c.FS_RECTF()
+                c.FPDFLink_GetAnnotRect(link, ctypes.byref(rect))
+                found.append((-rect.top, c.FPDFDest_GetDestPageIndex(pdf.raw, dest) + 1))
+            out.extend(t for _, t in sorted(found))
+            if len(out) >= count:
+                return out[:count]
+    except Exception:
+        return None
+    return None
+
+
+def fill_toc_pages(html_path: Path, pdf_path: Path) -> bool:
+    """Second pass: write page numbers into the contents once the first PDF shows where things landed."""
+    text = html_path.read_text("utf-8")
+    marker = '<span class="pg" data-toc="1"></span>'
+    n = text.count(marker)
+    targets = toc_targets(pdf_path, n) if n else None
+    if not targets or any(b < a for a, b in zip(targets, targets[1:])):
+        return False
+    it = iter(targets)
+    html_path.write_text(text.replace(marker, lambda: "") if False else
+                         re.sub(re.escape(marker), lambda m: f'<span class="pg">{next(it)}</span>', text), "utf-8")
+    return True
 
 
 def find_chrome() -> str | None:
