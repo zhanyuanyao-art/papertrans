@@ -330,8 +330,8 @@ def translate_segments(
         for s in batch:  # last resort: some texts keep breaking JSON mode, ask for plain text instead
             if not res.get(s["id"]):
                 try:
-                    cand = translator.chat_text(plain.format(
-                        glossary=json.dumps(s["_g"], ensure_ascii=False) if s["_g"] else "(none)"), s["text"])
+                    cand = translator.chat_text(plain.replace(
+                        "{glossary}", json.dumps(s["_g"], ensure_ascii=False) if s["_g"] else "(none)"), s["text"])
                     if _tokens_ok(s["text"], cand):
                         res[s["id"]] = cand
                     else:

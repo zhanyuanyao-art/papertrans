@@ -148,7 +148,7 @@ def _build_converter(scanned: bool, latex_formulas: bool, src_lang: str, vlm: bo
 
 
 _NUMERIC = re.compile(r"^[\s\d.,:;%±+\-–—×x/()\[\]<>=~≈$€£°]*$")
-_REF_HEAD = re.compile(r"^\s*(\d+[.\s]*)?(references|bibliography|works cited|参考文献)\s*$", re.I)
+_REF_HEAD = re.compile(r"^\s*(\d+[.\s]*)?(references|bibliography|works cited|index|参考文献|索引)\s*$", re.I)
 
 
 def needs_translation(text: str) -> bool:

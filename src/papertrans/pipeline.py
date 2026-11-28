@@ -94,7 +94,8 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
     elif opt.use_glossary:
         prog("glossary", 0, 1)
         glossary = translate.build_glossary(translator, [b.text for b in todo], opt.src, opt.tgt)
-        gfile.write_text(json.dumps(glossary, ensure_ascii=False, indent=1), "utf-8")
+        if opt.engine != "mock":  # a dry run must not pin an empty glossary for the real run
+            gfile.write_text(json.dumps(glossary, ensure_ascii=False, indent=1), "utf-8")
     if opt.glossary_file:
         glossary.update(_load_glossary_csv(opt.glossary_file))
 
