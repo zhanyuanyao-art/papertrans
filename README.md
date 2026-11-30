@@ -1,6 +1,6 @@
 # papertrans
 
-Translate academic PDFs and scanned books into a bilingual document, from one command.
+Translate academic PDFs, scanned books and EPUB e-books into a bilingual document, from one command.
 
 ```bash
 uv tool install --python 3.12 "papertrans[vlm] @ git+https://github.com/zhanyuanyao-art/papertrans"
@@ -52,6 +52,13 @@ page kept as images, a title page, chapter openers, a contents list with page nu
 markers linked to the notes, and the source's printed page numbers in the margin so a passage can
 be cited against the original. Endnotes keep their bibliographic references in the source
 language; only the author's commentary is translated.
+
+## EPUB input
+
+`papertrans translate book.epub --proofread --polish --pdf` works the same way. An e-book states its
+own chapters, paragraphs, images, title and author, so there is no layout analysis: parsing takes a
+second and the structure is exact. There are no page numbers to cite against, and inline formatting
+(italics, bold) is not carried over.
 
 ## Quality passes
 

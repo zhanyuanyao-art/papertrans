@@ -100,7 +100,9 @@ def link_notes(blocks: list[dict]) -> dict:
     titles: list[str] = []
     numbers: dict[str, str] = {}
     last, head = 0, ""
-    for b in blocks[start + 1:]:
+    title_blocks: dict[str, dict] = {}
+    section = blocks[start + 1:]
+    for i, b in enumerate(section):
         if b["kind"] == "heading":
             if re.match(r"^\s*(bibliography|references|index|works cited)\s*$", b.get("text") or "", re.I):
                 break
@@ -111,12 +113,24 @@ def link_notes(blocks: list[dict]) -> dict:
             continue
         if b["kind"] not in ("list_item", "text", "footnote"):
             continue
-        m = _NOTE_ITEM.match(b.get("text") or "")
+        text = b.get("text") or ""
+        m = _NOTE_ITEM.match(text)
+        # A short line just before a note numbered 1 names the chapter the next notes belong to,
+        # whether it is set as a heading or not ("3: Strong Man Good", "Epilogue: Trump World").
+        nxt = next((x for x in section[i + 1: i + 3] if x["kind"] in ("list_item", "text", "footnote")), None)
+        nm = _NOTE_ITEM.match(nxt.get("text") or "") if nxt else None
+        if len(text) <= 90 and nm and int(nm.group(1)) == 1 and (not m or re.match(r"^\s*\d{1,2}\s*[:：]", text)):
+            head = _norm(text)
+            tm = re.match(r"^\s*(\d{1,2})\s*[:：.]", text)
+            if tm:
+                numbers[head] = tm.group(1)
+            title_blocks[head] = b
+            continue
         if not m:
             continue
         n = int(m.group(1))
         if not groups or n < last:
-            if n > 3:  # not a plausible start of a new chapter's notes
+            if n > 2:  # not a plausible start of a new chapter's notes
                 continue
             groups.append({})
             titles.append(head)
@@ -136,6 +150,11 @@ def link_notes(blocks: list[dict]) -> dict:
         if b["kind"] == "heading" and _norm(b.get("text") or "") in by_title:
             g, expect = by_title[_norm(b["text"])], 1  # the notes are grouped under this chapter's title
             b["level"] = 1
+            tb = title_blocks.get(_norm(b["text"]))
+            if tb is not None:  # show the group title as a sub-heading, in the words the chapter itself uses
+                label = (b.get("translation") or b["text"]).strip()
+                num = b.get("num") or numbers.get(_norm(b["text"]), "")
+                tb.update(kind="heading", level=2, skip=False, translation=f"{num}　{label}" if num else label)
             if not b.get("num") and numbers.get(_norm(b["text"])):
                 b["num"] = numbers[_norm(b["text"])]  # the chapter number was typeset apart and lost
             continue
@@ -287,6 +306,29 @@ def chapter_ranges(doc: dict) -> None:
 _BRACED_NO = re.compile(r"\{(\d{1,3})\}")
 
 
+_ZH_DIGITS = "零一二三四五六七八九"
+_ZH_CHAPTER = re.compile(r"^第\s*(\d{1,2})\s*([章节回部卷篇])$")
+
+
+def _zh_number(n: int) -> str:
+    if n < 10:
+        return _ZH_DIGITS[n]
+    tens, ones = divmod(n, 10)
+    return ("" if tens == 1 else _ZH_DIGITS[tens]) + "十" + (_ZH_DIGITS[ones] if ones else "")
+
+
+def unify_chapter_numerals(blocks: list[dict]) -> None:
+    """Chapter headings are translated one by one, so one may come back as 第3章 among 第一章 ...:
+    write the stragglers the way the majority is written."""
+    heads = [b for b in blocks if b["kind"] == "heading" and b.get("translation")]
+    arabic = [b for b in heads if _ZH_CHAPTER.match(b["translation"].strip())]
+    chinese = [b for b in heads if re.match(r"^第[一二三四五六七八九十百]+[章节回部卷篇]$", b["translation"].strip())]
+    if arabic and len(chinese) > len(arabic):
+        for b in arabic:
+            m = _ZH_CHAPTER.match(b["translation"].strip())
+            b["translation"] = f"第{_zh_number(int(m.group(1)))}{m.group(2)}"
+
+
 def tidy_text(blocks: list[dict]) -> None:
     """Repair two things models do to translated text: wrap note numbers in braces as if they were
     placeholders ("{36}"), and leave straight double quotes in text that uses curly ones."""
@@ -403,6 +445,9 @@ def polish(doc: dict, pdf_path: Path, job_dir: Path | None = None) -> dict:
         pass
     blocks = doc["blocks"]
     tidy_text(blocks)
+    unify_chapter_numerals(blocks)
+    if doc.get("format") == "epub":  # no pages, no PDF geometry: only the text-level repairs apply
+        return link_notes(blocks)
     if not doc.get("scanned"):
         heading_levels(blocks, pdf_path)
     join_chapter_numbers(blocks)

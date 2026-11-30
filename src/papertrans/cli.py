@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--version", action="version", version=f"papertrans {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    t = sub.add_parser("translate", help="translate one PDF")
+    t = sub.add_parser("translate", help="translate one PDF or EPUB")
     t.add_argument("pdf", type=Path)
     t.add_argument("-o", "--out", type=Path, help="output directory (default: <pdf name>.papertrans next to the PDF)")
     t.add_argument("--from", dest="src", default="en", help="source language code (default: en)")

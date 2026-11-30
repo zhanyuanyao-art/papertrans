@@ -384,7 +384,8 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
     cover = "".join(f'<div class="frontpage cover"><img src="{assets.url(r)}" alt="原书封面"></div>'
                     for r in (doc.get("front") or {}).get("cover", []))
     span = doc["pages"][1] - doc["pages"][0] + 1
-    is_book = span >= 40 and not scanned  # contents and chapter breaks suit books, not papers
+    is_epub = doc.get("format") == "epub"
+    is_book = (span >= 40 or is_epub) and not scanned  # contents and chapter breaks suit books, not papers
     book = is_book and not dual
     if book:
         author = _esc((doc.get("meta") or {}).get("author", ""))
@@ -415,7 +416,7 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
     toc_items = keep
     has_levels = any((b.get("level") or 1) > 1 for b in toc_items)
     for b in toc_items:
-        b["chapter"] = is_book and has_levels and (b.get("level") or 1) == 1
+        b["chapter"] = is_book and (has_levels or is_epub) and (b.get("level") or 1) == 1
     toc = ""
     if not dual and is_book and len(toc_items) >= 8:
         rows = "".join(
@@ -454,7 +455,8 @@ def render_html(doc: dict, job_dir: Path, out_path: Path, dual: bool = True, emb
             main_b = [b for b in main_b if b is not head]
         if dual or scanned:
             lab = labels.get(str(page))
-            parts.append(f'<div class="pagemark">原文第 {page} 页 / 共 {total} 页'
+            parts.append(f'<div class="pagemark">' + (f'原书第 {page} 部分 / 共 {total} 部分' if doc.get("format") == "epub"
+                                                      else f'原文第 {page} 页 / 共 {total} 页')
                          + (f'（原书页码 {_esc(lab)}）' if lab else "") + '</div>')
         else:  # a reading copy: no page rule, only the source page number in the margin for citing
             lab = labels.get(str(page))
@@ -632,7 +634,7 @@ def render_epub(doc: dict, job_dir: Path, out_path: Path) -> Path:
     head_text = (head.get("text") or "").strip().lower() if head else ""
     blocks = [b for b in blocks if id(b) not in drop and b is not head and not b.get("hidden")
               and not (b["kind"] == "heading" and (b.get("text") or "").strip().lower() == head_text)]
-    levelled = any((b.get("level") or 1) > 1 for b in blocks if b["kind"] == "heading")
+    levelled = any((b.get("level") or 1) > 1 for b in blocks if b["kind"] == "heading") or doc.get("format") == "epub"
     is_chapter = lambda b: b["kind"] == "heading" and (b.get("level") or 1) == 1 and levelled
     for b in blocks:
         if b["kind"] == "heading":

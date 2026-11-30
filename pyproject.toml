@@ -8,9 +8,11 @@ license = "MIT"
 requires-python = ">=3.11"
 keywords = ["pdf", "translation", "academic", "ocr", "llm"]
 dependencies = [
+    "beautifulsoup4>=4.12",
     "docling>=2.154.0",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
+    "lxml>=5.0",
     "ocrmac>=1.0.1 ; sys_platform == 'darwin'",
     "python-multipart>=0.0.34",
     "uvicorn>=0.54.0",

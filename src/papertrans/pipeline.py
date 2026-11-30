@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import book, parse, render, translate
+from . import book, epubin, parse, render, translate
 
 
 @dataclass
@@ -78,17 +78,24 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
     t0 = time.time()
     # 1. parse (chunked, resumable)
     prog("parse", 0, 1)
-    doc = parse.parse_pdf(pdf_path, job_dir, pages=opt.pages, latex_formulas=opt.latex_formulas, src_lang=opt.src,
-                          force_ocr=opt.force_ocr, parser=opt.parser, chunk_pages=opt.chunk_pages,
-                          on_progress=lambda d, t: prog("parse", d, t))
-    blocks = parse.load_blocks(doc)
-    if doc["scanned"]:
-        blocks = parse.mark_marginalia(blocks, doc.get("page_sizes", {}))
-        parse.crop_notes(blocks, doc, job_dir)
-    blocks = parse.merge_fragments(blocks, doc.get("page_sizes", {}))
-    if not doc["scanned"]:
-        blocks = book.find_chapters(blocks, pdf_path)
-        book.fix_drop_caps(blocks)
+    is_epub = pdf_path.suffix.lower() == ".epub"
+    if is_epub:  # an e-book states its own structure: no layout analysis, no page geometry
+        doc = epubin.parse_epub(pdf_path, job_dir)
+        blocks = parse.load_blocks(doc)
+    else:
+        doc = parse.parse_pdf(pdf_path, job_dir, pages=opt.pages, latex_formulas=opt.latex_formulas, src_lang=opt.src,
+                              force_ocr=opt.force_ocr, parser=opt.parser, chunk_pages=opt.chunk_pages,
+                              on_progress=lambda d, t: prog("parse", d, t))
+        blocks = parse.load_blocks(doc)
+        if doc["scanned"]:
+            blocks = parse.mark_marginalia(blocks, doc.get("page_sizes", {}))
+            parse.crop_notes(blocks, doc, job_dir)
+        blocks = parse.merge_fragments(blocks, doc.get("page_sizes", {}))
+        if not doc["scanned"]:
+            blocks = book.find_chapters(blocks, pdf_path)
+            book.fix_drop_caps(blocks)
+    is_book = is_epub or (not doc["scanned"] and doc["pages"][1] - doc["pages"][0] + 1 >= 40)
+    title = opt.title or (doc.get("meta") or {}).get("title") if is_epub else opt.title
     parse.mark_skips(blocks, opt.translate_references)
     t_parse = time.time() - t0
 
@@ -101,7 +108,7 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
         glossary = json.loads(gfile.read_text("utf-8"))
     elif opt.use_glossary:
         prog("glossary", 0, 1)
-        glossary = translate.build_glossary(translator, [b.text for b in todo], opt.src, opt.tgt)
+        glossary = translate.build_glossary(translator, [b.text for b in todo], opt.src, opt.tgt, book=is_book)
         if opt.engine != "mock":  # a dry run must not pin an empty glossary for the real run
             gfile.write_text(json.dumps(glossary, ensure_ascii=False, indent=1), "utf-8")
     if opt.glossary_file:
@@ -124,14 +131,14 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
         for b in blocks:
             for i, lab in enumerate(b.labels):
                 segments.append({"id": f"{b.id}#l{i}", "type": "figure_label", "text": lab["text"], "context": ""})
-    if opt.title:
-        segments.append({"id": "__title__", "type": "heading", "text": opt.title, "context": ""})
+    if title:
+        segments.append({"id": "__title__", "type": "heading", "text": title, "context": ""})
     cache = translate.Cache(job_dir / "cache.sqlite")
     t1 = time.time()
     note_segs = [s for s in segments if s["type"] == "note"]
     results, failed = translate.translate_segments(
         translator, [s for s in segments if s["type"] != "note"], opt.src, opt.tgt, cache, glossary,
-        workers=opt.workers, on_progress=lambda d, t: prog("translate", d, t))
+        workers=opt.workers, on_progress=lambda d, t: prog("translate", d, t), book=is_book)
     note_res, note_stats = translate.translate_notes(translator, note_segs, opt.src, opt.tgt, cache, workers=opt.workers,
                                                      on_progress=lambda d, t: prog("notes", d, t))
     results.update(note_res)
@@ -173,8 +180,8 @@ def _run(pdf_path: Path, job_dir: Path, opt: Options, prog: Progress) -> dict:
 
     doc["blocks"] = [b.to_dict() for b in blocks]
     meta = doc.setdefault("meta", {})
-    if opt.title:
-        meta["title"], meta["title_tr"] = opt.title, results.get("__title__", "") or opt.title
+    if title:
+        meta["title"], meta["title_tr"] = title, results.get("__title__", "") or title
     if opt.author:
         meta["author"] = opt.author
     doc["glossary"] = glossary

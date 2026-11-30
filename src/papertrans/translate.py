@@ -27,7 +27,10 @@ PRESETS = {
     "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "key_env": "OPENAI_API_KEY"},
 }
 
-SYSTEM_PROMPT = """You are a professional translator of academic papers and scholarly books.
+BOOK_RULES = """
+This is a book. Match its genre: scholarly prose stays precise; narrative non-fiction and fiction keep the author's voice, pace and humour, and dialogue must sound like people talking. Transliterate the names of people and places into {tgt} as the glossary gives them (use the established {tgt} name where one exists), instead of leaving them in {src}. Keep titles of works recognisable."""
+
+SYSTEM_PROMPT = """You are a professional translator of books and academic papers.
 Translate from {src} into {tgt}.
 
 Rules:
@@ -45,7 +48,10 @@ Rules:
 Input is a JSON object whose "items" maps ids to {{"type", "text"}}. "context" is the preceding paragraph, for reference only: do not translate it.
 Reply with one JSON object that maps every id to its translation string, and nothing else."""
 
-GLOSSARY_PROMPT = """Extract a translation glossary from the excerpt of a scholarly document below.
+GLOSSARY_BOOK = """
+This is a book: give every person and place that appears a {tgt} name (the established one where it exists, otherwise a standard transliteration), so the same character is always called the same thing."""
+
+GLOSSARY_PROMPT = """Extract a translation glossary from the excerpt of a document below.
 Source language: {src}. Target language: {tgt}.
 Pick recurring technical terms, key concepts and proper nouns whose translation must stay consistent across the whole document. Skip everyday words. At most 40 entries.
 Words of one family must share one root translation (for example, if "blackmail" is 讹诈 then "blackmailer" is 讹诈者, not a different word).
@@ -214,7 +220,7 @@ def make_translator(engine: str = "deepseek", model: str | None = None, base_url
 # ---------------------------------------------------------------- glossary
 
 def build_glossary(translator, texts: list[str], src: str, tgt: str, max_chars: int = 6000,
-                   max_chunks: int = 12, workers: int = 4) -> dict[str, str]:
+                   max_chunks: int = 12, workers: int = 4, book: bool = False) -> dict[str, str]:
     """Scan the document (sampled evenly when it is long) and merge the per-chunk glossaries."""
     if isinstance(translator, MockTranslator):
         return {}
@@ -231,6 +237,8 @@ def build_glossary(translator, texts: list[str], src: str, tgt: str, max_chars: 
         step = len(chunks) / max_chunks
         chunks = [chunks[int(i * step)] for i in range(max_chunks)]
     system = GLOSSARY_PROMPT.format(src=LANG_NAMES.get(src, src), tgt=LANG_NAMES.get(tgt, tgt))
+    if book:
+        system += GLOSSARY_BOOK.format(tgt=LANG_NAMES.get(tgt, tgt))
     votes: dict[str, dict[str, int]] = {}
     order: list[str] = []
     with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -281,6 +289,16 @@ def glossary_for(text: str, glossary: dict[str, str]) -> dict[str, str]:
 
 # ---------------------------------------------------------------- batch translation
 
+_HAN_KANA_HANGUL = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def _came_back_untranslated(text: str, out: str, tgt: str) -> bool:
+    """A sentence of prose returned without one character of the target script was not translated.
+    (Only checkable when the target script differs from Latin.)"""
+    return (tgt.split("-")[0] in ("zh", "ja", "ko") and len(text) >= 60 and not _HAN_KANA_HANGUL.search(out)
+            and len(re.findall(r"[A-Za-z]{3,}", text)) >= 8)
+
+
 def translate_segments(
     translator,
     segments: list[dict],  # {"id", "type", "text", "context"?}
@@ -291,10 +309,14 @@ def translate_segments(
     batch_chars: int = 2500,
     workers: int = 8,
     on_progress: Callable[[int, int], None] | None = None,
+    book: bool = False,
 ) -> tuple[dict[str, str], list[str]]:
     """Translate segments, returning ({id: translation}, [ids that failed])."""
     glossary = glossary or {}
     system = SYSTEM_PROMPT.format(src=LANG_NAMES.get(src, src), tgt=LANG_NAMES.get(tgt, tgt))
+    if book:
+        system = system.replace("- Keep people's names in the original script unless a glossary entry says otherwise.\n", "")
+        system += BOOK_RULES.format(src=LANG_NAMES.get(src, src), tgt=LANG_NAMES.get(tgt, tgt))
     plain = PLAIN_PROMPT.format(src=LANG_NAMES.get(src, src), tgt=LANG_NAMES.get(tgt, tgt), glossary="{glossary}")
     out: dict[str, str] = {}
     pending: list[dict] = []
@@ -303,6 +325,13 @@ def translate_segments(
         s["_g"] = g
         s["_k"] = Cache.key(translator.name, src, tgt, s["type"], json.dumps(g, sort_keys=True, ensure_ascii=False), s["text"])
         hit = cache.get(s["_k"])
+        if hit is not None and s["type"] != "note" and _came_back_untranslated(s["text"], hit, tgt):
+            second = cache.get(Cache.key("retry", s["_k"]))  # asked again once already? then that answer stands
+            if second is None:
+                s["_retry"] = True
+                hit = None
+            else:
+                hit = second
         if hit is not None:
             out[s["id"]] = hit
         else:
@@ -345,6 +374,11 @@ def translate_segments(
                         raise
                     errors.append(str(e))
         for s in batch:  # last resort: some texts keep breaking JSON mode, ask for plain text instead
+            if res.get(s["id"]) and s["type"] != "note" and _came_back_untranslated(s["text"], res[s["id"]], tgt):
+                s["_retry"] = True
+                kept, res[s["id"]] = res[s["id"]], ""  # returned as it was sent: ask once more in plain text
+            else:
+                kept = ""
             if not res.get(s["id"]):
                 try:
                     cand = translator.chat_text(plain.replace(
@@ -355,6 +389,9 @@ def translate_segments(
                         errors.append(f"{s['id']}: placeholders not preserved")
                 except TranslationError as e:
                     errors.append(str(e))
+                if s.get("_retry"):
+                    res[s["id"]] = res.get(s["id"]) or kept or s["text"]  # a second refusal is accepted as final
+                    cache.put(Cache.key("retry", s["_k"]), res[s["id"]])
         return res
 
     fatal: TranslationError | None = None
@@ -439,8 +476,8 @@ The user sends the {src} SOURCE and a DRAFT translation. Check the draft against
 Reply with the final {tgt} text only: no quotes around it, no notes."""
 
 # Third pass, for style only. Written in Chinese because it describes Chinese syntax; used when the target is Chinese.
-POLISH_PROMPT_ZH = """你是资深的学术著作中文编辑。用户发来 JSON：{{"glossary": {{...}}, "items": {{"1": {{"source": "英文原文", "draft": "中文初译"}}, ...}}}}。
-初译意思基本准确，但句子结构照搬了英文，读起来生硬。请逐条重写成地道、流畅、可以直接出版的中文学术文字。做法是：先读懂原文在说什么，再按中文的表达习惯重新组织，而不是在初译上逐词修补。
+POLISH_PROMPT_ZH = """你是资深的中文图书编辑。用户发来 JSON：{{"glossary": {{...}}, "items": {{"1": {{"source": "英文原文", "draft": "中文初译"}}, ...}}}}。
+初译意思基本准确，但句子结构照搬了英文，读起来生硬。请逐条重写成地道、流畅、可以直接出版的中文。文体跟着原书走：学术著作要严谨准确；纪实和小说要保留作者的叙事语气和节奏，人物对话要像真人说话，不要书面腔。做法是：先读懂原文在说什么，再按中文的表达习惯重新组织，而不是在初译上逐词修补。
 具体要求：
 1. 语序：把原因、条件、时间、让步等状语提到主句前面；英文句末的补充说明，中文要放到它修饰的内容之前，或者另起一句。
 2. 长句：英文一句话套多层从句的，拆成几个短句，按事情的先后或因果顺序排列，多用流水句。“的”字定语不要一连串叠加，长定语改成独立的分句。
@@ -456,7 +493,7 @@ POLISH_PROMPT_ZH = """你是资深的学术著作中文编辑。用户发来 JSO
 改写：这项决定事先没有同任何盟友商量，该国的国际信誉因此严重受损。
 只输出一个 JSON 对象，键与输入相同，值为改写后的中文：{{"1": "...", "2": "..."}}。不要输出任何说明。"""
 
-POLISH_PLAIN_ZH = """你是资深的学术著作中文编辑。用户发来英文 SOURCE 和中文 DRAFT。初译意思基本准确，但句子结构照搬英文。请先读懂原文，再按中文表达习惯重写：状语前置，长句拆成短句，名词化结构改回动词，少用“被”“其”“该”“进行”“作为”。不增不减信息；数字、标点后的注号数字、{{m1}} 这类占位符、人名和术语译法全部保留；引号用“”。术语表：__GLOSSARY__
+POLISH_PLAIN_ZH = """你是资深的中文图书编辑。用户发来英文 SOURCE 和中文 DRAFT。初译意思基本准确，但句子结构照搬英文。请先读懂原文，再按中文表达习惯重写：状语前置，长句拆成短句，名词化结构改回动词，少用“被”“其”“该”“进行”“作为”。不增不减信息；数字、标点后的注号数字、{{m1}} 这类占位符、人名和术语译法全部保留；引号用“”。术语表：__GLOSSARY__
 只输出改写后的中文，不要引号，不要说明。"""
 
 _DIGITS = re.compile(r"\d+")
